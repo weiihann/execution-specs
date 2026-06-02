@@ -37,8 +37,10 @@ REFERENCE_SPEC_VERSION = "1.0"
 # Kept stable across campaigns; harness sets these labels in stubs.json.
 STUB_PREFIX = "scattered_target_"
 
-# Fixed touches per block; one per stem in a 256-slot-wide stem-group.
-T_TOUCHES = 256
+# Fixed touches per block. Sized to one ~16 M-gas tx (Osaka per-tx cap = 16.78 M),
+# so we get one tx per block with significant per-block fixed-overhead amortization.
+# Each touch is ~22 k gas (cold CALL + cold SSTORE + getter framing).
+T_TOUCHES = 700
 
 # Memory layout
 TABLE = 0           # K addresses, 32 bytes each (max K = T_TOUCHES = 256 → 8 KB)
