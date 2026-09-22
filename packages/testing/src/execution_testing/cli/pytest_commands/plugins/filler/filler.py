@@ -31,6 +31,11 @@ from filelock import FileLock
 from pytest_metadata.plugin import metadata_key
 
 from execution_testing.base_types import ReferenceSpec
+from execution_testing.benchmark.workload import (
+    CANONICAL_FORK,
+    WorkloadExportSession,
+    classify_family,
+)
 from execution_testing.cli.gen_index import (
     merge_partial_indexes,
 )
@@ -73,6 +78,7 @@ from execution_testing.forks import (
 )
 from execution_testing.specs import BaseTest
 from execution_testing.specs.base import FillResult, OpMode
+from execution_testing.specs.benchmark import BenchmarkTest
 from execution_testing.test_types import AllocGroupHash, EnvironmentDefaults
 from execution_testing.test_types.chain_config_types import (
     DEFAULT_CHAIN_ID,
@@ -666,6 +672,73 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
 
+    workload_export_group = parser.getgroup(
+        "benchmark workload export",
+        "Arguments controlling the canonical compute workload export",
+    )
+    workload_export_group.addoption(
+        "--benchmark-workload-export",
+        action="store",
+        dest="benchmark_workload_export",
+        default=None,
+        type=Path,
+        help=(
+            "Additionally write every filled benchmark test to the "
+            "canonical compute workload JSON at this path, for consumption "
+            "by the benchmark campaign controller and the native execution "
+            "worker. Requires --fork Prague."
+        ),
+    )
+    workload_export_group.addoption(
+        "--benchmark-workload-families",
+        action="store",
+        dest="benchmark_workload_families",
+        default=None,
+        type=str,
+        help=(
+            "Comma-separated allowlist of workload families to export. "
+            "Cases outside the allowlist stay in the export marked as "
+            "unsupported. Default: all Prague compute families "
+            "(arithmetic,bitwise,comparison,stack,control_flow,keccak,"
+            "precompile)."
+        ),
+    )
+    workload_export_group.addoption(
+        "--benchmark-workload-seed",
+        action="store",
+        dest="benchmark_workload_seed",
+        default=0,
+        type=int,
+        help=(
+            "Seed recorded in the exported workload file as generator "
+            "provenance. Default: 0."
+        ),
+    )
+    workload_export_group.addoption(
+        "--benchmark-workload-revision",
+        action="store",
+        dest="benchmark_workload_revision",
+        default=None,
+        type=str,
+        help=(
+            "Generator revision recorded in the exported workload file. "
+            "Default: the current git commit hash or tag."
+        ),
+    )
+    workload_export_group.addoption(
+        "--benchmark-workload-tx-gas-cap",
+        action="store",
+        dest="benchmark_workload_tx_gas_cap",
+        default=15_000_000,
+        type=int,
+        help=(
+            "Transaction gas limit cap applied to fixed-opcode-count "
+            "benchmark tests during workload export, so the exported "
+            "intent respects the transaction gas limit of the target "
+            "chain. Default: 15000000."
+        ),
+    )
+
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
@@ -823,6 +896,36 @@ def pytest_configure(config: pytest.Config) -> None:
 
     if chain_id is not None:
         ChainConfigDefaults.chain_id = int(chain_id)
+
+    if config.getoption("benchmark_workload_export") is not None:
+        single_fork = config.getoption("single_fork")
+        if single_fork != CANONICAL_FORK:
+            pytest.exit(
+                "--benchmark-workload-export requires exactly "
+                f"--fork {CANONICAL_FORK}; got {single_fork or 'none'!r}. "
+                "The compute workload schema is Prague-scoped.",
+                returncode=pytest.ExitCode.USAGE_ERROR,
+            )
+        if config.getoption("fixed_opcode_count") is None:
+            pytest.exit(
+                "--benchmark-workload-export requires --fixed-opcode-count; "
+                "gas-exhaustion workloads do not have fixed work or a fixed "
+                "transaction count.",
+                returncode=pytest.ExitCode.USAGE_ERROR,
+            )
+        if config.getoption("benchmark_workload_tx_gas_cap") <= 0:
+            pytest.exit(
+                "--benchmark-workload-tx-gas-cap must be positive",
+                returncode=pytest.ExitCode.USAGE_ERROR,
+            )
+        revision = config.getoption("benchmark_workload_revision")
+        if revision is None:
+            revision = get_current_commit_hash_or_tag()
+        config.benchmark_workload_export_session = (  # type: ignore[attr-defined] # noqa: E501
+            WorkloadExportSession.from_config(config, revision=revision)
+        )
+        if not hasattr(config, "workerinput"):
+            config.benchmark_workload_export_session.clear_stale_partials()  # type: ignore[attr-defined] # noqa: E501
 
 
 @pytest.hookimpl(trylast=True)
@@ -1081,6 +1184,14 @@ def pytest_runtest_teardown(item: Any) -> None:
     del item._param_repr_snapshot
 
 
+def _report_reason(report: Any) -> str:
+    """Return pytest's human-readable reason for a benchmark report."""
+    longrepr = report.longrepr
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return str(longrepr[2])
+    return str(longrepr)
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(
     item: Any, call: Any
@@ -1093,6 +1204,26 @@ def pytest_runtest_makereport(
     """
     outcome = yield
     report = outcome.get_result()  # type: ignore[attr-defined]
+
+    workload_export_session = getattr(
+        item.config, "benchmark_workload_export_session", None
+    )
+    if (
+        workload_export_session is not None
+        and report.skipped
+        and "benchmark" in Path(str(item.path)).parts
+    ):
+        workload_export_session.capture_skipped(
+            item=item, reason=_report_reason(report)
+        )
+    if (
+        workload_export_session is not None
+        and report.failed
+        and "benchmark" in Path(str(item.path)).parts
+    ):
+        workload_export_session.capture_failed(
+            item=item, reason=_report_reason(report)
+        )
 
     if call.when == "call":
         if hasattr(item.config, "fixture_path_absolute") and hasattr(
@@ -1572,7 +1703,9 @@ def base_test_parametrizer(cls: Type[BaseTest]) -> Any:
         When parametrize, indirect must be used along with the fixture format
         as value.
         """
-        del fixed_opcode_count
+        workload_export_session = getattr(
+            request.config, "benchmark_workload_export_session", None
+        )
         if hasattr(request.node, "fixture_format"):
             fixture_format = request.node.fixture_format
         else:
@@ -1585,6 +1718,14 @@ def base_test_parametrizer(cls: Type[BaseTest]) -> Any:
             __is_base_test_wrapper__ = True
 
             def __init__(self, *args: Any, **kwargs: Any) -> None:
+                if (
+                    workload_export_session is not None
+                    and fixed_opcode_count is not None
+                    and issubclass(cls, BenchmarkTest)
+                ):
+                    kwargs["native_tx_gas_cap"] = (
+                        workload_export_session.tx_gas_cap
+                    )
                 if "pre" not in kwargs:
                     kwargs["pre"] = pre
                 if "expected_benchmark_gas_used" not in kwargs:
@@ -1757,6 +1898,15 @@ def base_test_parametrizer(cls: Type[BaseTest]) -> Any:
                     output_subdir=output_subdir,
                 )
 
+                if workload_export_session is not None and isinstance(
+                    self, BenchmarkTest
+                ):
+                    workload_export_session.capture_filled_test(
+                        test=self,
+                        item=request.node,
+                        fill_result=fill_result,
+                    )
+
                 # NOTE: Use str for compatibility with pytest-dist
                 request.node.config.fixture_path_absolute = str(
                     fixture_path.absolute()
@@ -1820,6 +1970,10 @@ def pytest_collection_modifyitems(
     parametrization occurs in the forks plugin.
     """
     # Track specs with no fixture formats for warning message
+    workload_export_session = getattr(
+        config, "benchmark_workload_export_session", None
+    )
+
     specs_without_fixture_formats: Dict[str, Set[str]] = {}
 
     items_for_removal = []
@@ -1865,6 +2019,21 @@ def pytest_collection_modifyitems(
         if spec_type.discard_fixture_format_by_marks(fixture_format, markers):
             items_for_removal.append(i)
             continue
+        if (
+            workload_export_session is not None
+            and "benchmark" in Path(str(item.path)).parts
+        ):
+            family, exclusion_reason = classify_family(Path(str(item.path)))
+            if exclusion_reason is None and (
+                family not in workload_export_session.families
+            ):
+                exclusion_reason = (
+                    f"family '{family}' is not in the selected Prague "
+                    "compute families"
+                )
+            if exclusion_reason is not None:
+                item.add_marker(pytest.mark.skip(reason=exclusion_reason))
+
         for marker in markers:
             if marker.name == "fill":
                 for mark in marker.args:
@@ -2128,6 +2297,15 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
                 json.dumps(gas_optimized_tests, indent=2, sort_keys=True)
             )
 
+    workload_export_session = getattr(
+        session.config, "benchmark_workload_export_session", None
+    )
+    if (
+        workload_export_session is not None
+        and session_instance.filling_phase
+        != FixtureFillingPhase.PRE_ALLOC_GENERATION
+    ):
+        workload_export_session.flush_partial()
     if is_worker:
         # Workers: clear in-memory state to reduce memory pressure while
         # waiting for other workers to finish
@@ -2140,6 +2318,9 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         # Store timing logs for master to print when this worker finishes
         session.config.workeroutput["timing_logs"] = worker_timing_logs  # type: ignore[attr-defined] # noqa: E501
         return
+
+    if workload_export_session is not None:
+        workload_export_session.merge_partials()
 
     if fixture_output.is_stdout or is_help_or_collectonly_mode(session.config):
         return

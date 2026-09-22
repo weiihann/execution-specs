@@ -49,8 +49,18 @@ def test_pc_op(
 def test_jumps(
     benchmark_test: BenchmarkTestFiller,
     pre: Alloc,
+    fixed_opcode_count: float | None,
 ) -> None:
     """Benchmark JUMP instruction."""
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=Op.JUMP,
+            code_generator=JumpLoopGenerator(
+                attack_block=Op.JUMP(Op.ADD(Op.PC, 3)) + Op.JUMPDEST
+            ),
+        )
+        return
+
     tx = Transaction(
         to=pre.deploy_contract(code=(Op.JUMPDEST + Op.JUMP(Op.PUSH0))),
         sender=pre.fund_eoa(),
@@ -91,8 +101,18 @@ def test_jumpi_fallthrough(
 def test_jumpis(
     benchmark_test: BenchmarkTestFiller,
     pre: Alloc,
+    fixed_opcode_count: float | None,
 ) -> None:
     """Benchmark JUMPI instruction."""
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=Op.JUMPI,
+            code_generator=JumpLoopGenerator(
+                attack_block=Op.JUMPI(Op.PUSH0, Op.PUSH0)
+            ),
+        )
+        return
+
     tx = Transaction(
         to=pre.deploy_contract(
             code=(Op.JUMPDEST + Op.JUMPI(Op.PUSH0, Op.NUMBER))

@@ -17,7 +17,7 @@ from typing import (
 import pytest
 from pydantic import ConfigDict, Field
 
-from execution_testing.base_types import Address, HexNumber
+from execution_testing.base_types import Account, Address, HexNumber, Storage
 from execution_testing.client_clis import TransitionTool
 from execution_testing.client_clis.cli_types import OpcodeCount
 from execution_testing.exceptions import (
@@ -166,10 +166,11 @@ class BenchmarkCodeGenerator(ABC):
                 ret_size=0,
             )
 
+        # A failed inner frame must not silently shorten fixed-count work.
         opcode = (
             prefix
             + Op.JUMPDEST
-            + Op.POP(wrapper_call)
+            + Op.JUMPI(fork.max_code_size(), Op.ISZERO(wrapper_call))
             + Op.PUSH1(1)
             + Op.SWAP1
             + Op.SUB
@@ -333,9 +334,13 @@ class BenchmarkTest(BaseTest):
     gas_benchmark_value: int = Field(
         default_factory=lambda: int(Environment().gas_limit)
     )
+    target_opcode: Op | OpcodeTarget | None = None
     fixed_opcode_count: float | None = None
     expected_opcode_count: int | None = None
-    target_opcode: Op | OpcodeTarget | None = None
+    # Workload-export cap for benchmark transaction gas limits. The fork
+    # itself imposes no cap before Osaka, so without this the exported
+    # intent can far exceed the transaction gas limit of the target chain.
+    native_tx_gas_cap: int | None = None
     code_generator: BenchmarkCodeGenerator | None = None
     # By default, benchmark tests require neither of these
     include_full_post_state_in_output: bool = False
@@ -418,12 +423,7 @@ class BenchmarkTest(BaseTest):
             blocks += self.blocks
 
         elif self.tx is not None:
-            gas_limit = (
-                self.fork.fork_at(
-                    block_number=0, timestamp=0
-                ).transaction_gas_limit_cap()
-                or self.gas_benchmark_value
-            )
+            gas_limit = self.effective_tx_gas_limit_cap()
 
             transactions = self.split_transaction(self.tx, gas_limit)
 
@@ -436,6 +436,36 @@ class BenchmarkTest(BaseTest):
             )
 
         self.blocks = blocks
+        self.merge_witness_post_state()
+
+    def effective_tx_gas_limit_cap(self) -> int:
+        """
+        Return the gas limit cap applied to benchmark transactions.
+
+        Prefers the workload-export cap when one is set, then the fork's
+        own transaction gas limit cap, and finally the benchmark gas value
+        when the fork imposes no cap.
+        """
+        if self.native_tx_gas_cap is not None:
+            return self.native_tx_gas_cap
+        return (
+            self.fork.fork_at(
+                block_number=0, timestamp=0
+            ).transaction_gas_limit_cap()
+            or self.gas_benchmark_value
+        )
+
+    def merge_witness_post_state(self) -> None:
+        """
+        Merge the code generator's witness expectations into `post`.
+        """
+        witness_post = getattr(
+            self.code_generator, "expected_post_storage", None
+        )
+        if not callable(witness_post) or self.code_generator is None:
+            return
+        for address, slots in witness_post().items():
+            self.post.root[address] = Account(storage=Storage(root=slots))
 
     @classmethod
     def pytest_parameter_name(cls) -> str:
@@ -502,12 +532,7 @@ class BenchmarkTest(BaseTest):
         self.code_generator.deploy_contracts(
             pre=self.pre, fork=self.fork.fork_at(block_number=0, timestamp=0)
         )
-        gas_limit = (
-            self.fork.fork_at(
-                block_number=0, timestamp=0
-            ).transaction_gas_limit_cap()
-            or self.gas_benchmark_value
-        )
+        gas_limit = self.effective_tx_gas_limit_cap()
         benchmark_tx = self.code_generator.generate_transaction(
             pre=self.pre, gas_benchmark_value=gas_limit
         )
@@ -524,12 +549,7 @@ class BenchmarkTest(BaseTest):
         self.code_generator.deploy_fix_count_contracts(
             pre=self.pre, fork=self.fork.fork_at(block_number=0, timestamp=0)
         )
-        gas_limit = (
-            self.fork.fork_at(
-                block_number=0, timestamp=0
-            ).transaction_gas_limit_cap()
-            or self.gas_benchmark_value
-        )
+        gas_limit = self.effective_tx_gas_limit_cap()
         benchmark_tx = self.code_generator.generate_transaction(
             pre=self.pre, gas_benchmark_value=gas_limit
         )

@@ -27,6 +27,7 @@ def test_ripemd160(
     benchmark_test: BenchmarkTestFiller,
     fork: Fork,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
 ) -> None:
     """Benchmark RIPEMD-160 precompile."""
     intrinsic_gas_calculator = fork.transaction_intrinsic_cost_calculator()
@@ -94,6 +95,7 @@ def test_ripemd160_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     size: int,
 ) -> None:
     """Benchmark RIPEMD-160 with unique input per call."""
@@ -130,6 +132,16 @@ def test_ripemd160_uncachable(
     )
 
     setup_cost = setup.gas_cost(fork)
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=Precompile.RIPEMD160,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": Bytes(random.Random(42).randbytes(size))},
+            ),
+        )
+        return
 
     loop = WhileGas(
         body=attack_block,

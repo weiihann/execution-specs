@@ -119,6 +119,7 @@ def test_point_evaluation_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     precompile_address: Address,
 ) -> None:
     """Benchmark POINT EVALUATION with unique valid input per call."""
@@ -148,6 +149,33 @@ def test_point_evaluation_uncachable(
     )
 
     setup = Op.CALLDATACOPY(0, 0, Op.CALLDATASIZE)
+    if fixed_opcode_count is not None:
+        opcode_count = int(round(fixed_opcode_count * 1000))
+        blob = Blob.from_fork(fork, seed=0)
+        trusted_setup = Blob.trusted_setup()
+        versioned_hash = BlobsSpec.kzg_to_versioned_hash(blob.commitment)
+        calldata = Bytes(
+            b"".join(
+                _generate_point_evaluation_input(
+                    blob_data=blob.data,
+                    commitment=blob.commitment,
+                    versioned_hash=versioned_hash,
+                    z=index + 1,
+                    trusted_setup=trusted_setup,
+                )
+                for index in range(opcode_count)
+            )
+        )
+        benchmark_test(
+            target_opcode=Precompile.POINT_EVALUATION,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": calldata},
+            ),
+        )
+        return
+
     loop = While(
         body=attack_block,
         condition=Op.GT(Op.CALLDATASIZE, Op.MLOAD(Op.CALLDATASIZE)),

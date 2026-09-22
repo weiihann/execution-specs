@@ -522,6 +522,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 @pytest.fixture(scope="function")
 def gas_benchmark_value(request: pytest.FixtureRequest) -> int:
     """Return a single gas benchmark value for the current test."""
+    if request.config.getoption("benchmark_workload_export", default=None):
+        return request.config.getoption("benchmark_workload_tx_gas_cap")
     if hasattr(request, "param"):
         return request.param
 

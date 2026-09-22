@@ -586,6 +586,7 @@ def test_bn128_pairings_amortized(
     benchmark_test: BenchmarkTestFiller,
     fork: Fork,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
 ) -> None:
     """Test running a block with as many BN128 pairings as possible."""
     size_per_pairing = 192
@@ -701,6 +702,7 @@ def test_ec_pairing(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     num_pairs: int,
 ) -> None:
     """Benchmark ecpairing precompile with unique inputs per call."""
@@ -732,6 +734,24 @@ def test_ec_pairing(
     )
 
     setup = Op.CALLDATACOPY(0, 0, Op.CALLDATASIZE)
+    if fixed_opcode_count is not None:
+        opcode_count = int(round(fixed_opcode_count * 1000))
+        calldata = Bytes(
+            b"".join(
+                _generate_bn128_pairs(num_pairs, seed=42 + index)
+                for index in range(opcode_count)
+            )
+        )
+        benchmark_test(
+            target_opcode=Precompile.BN128_PAIRING,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": calldata},
+            ),
+        )
+        return
+
     loop = While(
         body=attack_block,
         condition=Op.GT(Op.CALLDATASIZE, Op.MLOAD(Op.CALLDATASIZE)),
@@ -847,6 +867,7 @@ def test_alt_bn128_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     precompile_address: Address,
     scalar: int | None,
     target: OpcodeTarget,
@@ -880,6 +901,22 @@ def test_alt_bn128_uncachable(
     )
 
     setup = Op.CALLDATACOPY(0, 0, Op.CALLDATASIZE)
+    if fixed_opcode_count is not None:
+        calldata = Bytes(
+            _generate_g1_point(0) + _generate_g1_point(1000)
+            if scalar is None
+            else _generate_g1_point(0) + scalar.to_bytes(32, "big")
+        )
+        benchmark_test(
+            target_opcode=target,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": calldata},
+            ),
+        )
+        return
+
     loop = WhileGas(body=attack_block, fork=fork)
     code = setup + loop
     attack_contract_address = pre.deploy_contract(code=code)

@@ -29,6 +29,7 @@ from execution_testing import (
     Op,
     Transaction,
 )
+from execution_testing.benchmark import AddWitnessGenerator
 
 from tests.benchmark.helper.numeric import (
     DEFAULT_BINOP_ARGS,
@@ -159,6 +160,25 @@ def test_arithmetic(
     )
 
 
+def test_add_workload_witness(
+    benchmark_test: BenchmarkTestFiller,
+    fixed_opcode_count: float | None,
+    pytestconfig: pytest.Config,
+) -> None:
+    """Export an ADD workload whose output binds its exact target count."""
+    if pytestconfig.getoption("benchmark_workload_export") is None:
+        pytest.skip("only generated for canonical workload export")
+    assert fixed_opcode_count is not None
+    benchmark_test(
+        target_opcode=Op.ADD,
+        code_generator=AddWitnessGenerator(
+            opcode_count=round(fixed_opcode_count * 1000),
+            operand_a=1,
+            operand_b=0,
+        ),
+    )
+
+
 @pytest.mark.parametrize("mod_bits", [255, 191, 127, 63])
 @pytest.mark.parametrize("opcode", [Op.MOD, Op.SMOD])
 @pytest.mark.repricing
@@ -187,11 +207,6 @@ def test_mod(
     # just the SMOD implementation will have to additionally handle the
     # sign bits.
     # The result stays negative.
-    if fixed_opcode_count is not None:
-        pytest.skip(
-            "test_mod uses a data-dependent chain length, "
-            "incompatible with --fixed-opcode-count"
-        )
     should_negate = opcode == Op.SMOD
 
     num_numerators = 15
@@ -264,6 +279,23 @@ def test_mod(
             break
         seed += 1
         print(f"{seed=}")
+    if fixed_opcode_count is not None:
+        # The gas-driven chain deliberately varies its length as each result
+        # becomes the next modulus. Fixed-count campaigns retain the source
+        # operand class but repeat one selected non-zero modulus operation.
+        numerator = numerators[indexes[0]]
+        modulus = initial_mod
+        if should_negate:
+            numerator = neg(numerator)
+            modulus = neg(modulus)
+        benchmark_test(
+            target_opcode=opcode,
+            code_generator=JumpLoopGenerator(
+                setup=Op.PUSH32[modulus] + Op.PUSH32[numerator],
+                attack_block=Op.DUP2 + Op.DUP2 + opcode + Op.POP,
+            ),
+        )
+        return
 
     # TODO: Don't use fixed PUSH32. Let Bytecode helpers to select optimal
     # push opcode.
@@ -295,6 +327,7 @@ def test_mod_arithmetic(
     mod_bits: int,
     opcode: Op,
     gas_benchmark_value: int,
+    fixed_opcode_count: float | None,
 ) -> None:
     """
     Benchmark ADDMOD and MULMOD instructions.
@@ -369,6 +402,22 @@ def test_mod_arithmetic(
             break
         seed += 1
         print(f"{seed=}")
+    if fixed_opcode_count is not None:
+        # The gas-driven chain mutates its modulus. Fixed-count campaigns use
+        # its selected worst-case operand class with one self-contained
+        # ternary operation per loop iteration.
+        benchmark_test(
+            target_opcode=opcode,
+            code_generator=JumpLoopGenerator(
+                setup=(
+                    Op.PUSH32[initial_mod]
+                    + Op.PUSH32[args[indexes[0]]]
+                    + Op.PUSH32[fixed_arg]
+                ),
+                attack_block=(Op.DUP3 + Op.DUP3 + Op.DUP3 + opcode + Op.POP),
+            ),
+        )
+        return
 
     code_constant_pool = sum((Op.PUSH32[n] for n in args), Bytecode())
     code_segment = (
