@@ -494,15 +494,34 @@ def create_modexp_test_cases() -> list[ParameterSet]:
 def test_modexp(
     benchmark_test: BenchmarkTestFiller,
     mod_exp_input: ModExpInput,
+    fork: Fork,
+    fixed_opcode_count: float | None,
+    tx_gas_limit: int,
 ) -> None:
     """
     Test running a block with as many calls to the MODEXP (5) precompile as
     possible. All the calls have the same parametrized input.
     """
-    attack_block = Op.POP(
-        Op.STATICCALL(
-            Op.GAS, 0x5, Op.PUSH0, Op.CALLDATASIZE, Op.PUSH0, Op.PUSH0
-        )
+    precompile_cost = (
+        Spec7883.calculate_gas_cost(mod_exp_input)
+        if fork >= Osaka
+        else Spec.calculate_gas_cost(mod_exp_input)
+    )
+    if fixed_opcode_count is not None:
+        requested = int(round(fixed_opcode_count * 1000))
+        if requested * precompile_cost >= tx_gas_limit * 63 // 64:
+            pytest.skip(
+                f"{requested} MODEXP calls require at least "
+                f"{requested * precompile_cost} gas, exceeding the "
+                f"forwardable transaction allowance {tx_gas_limit * 63 // 64}"
+            )
+    call = Op.STATICCALL(
+        Op.GAS, 0x5, Op.PUSH0, Op.CALLDATASIZE, Op.PUSH0, Op.PUSH0
+    )
+    attack_block = (
+        Op.POP(call)
+        if fixed_opcode_count is None
+        else Op.JUMPI(fork.max_code_size(), Op.ISZERO(call))
     )
     benchmark_test(
         target_opcode=Precompile.MODEXP,
@@ -595,6 +614,7 @@ def test_modexp_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     mod_exp_input: ModExpInput,
 ) -> None:
     """Benchmark MODEXP with unique input per call."""
@@ -637,6 +657,22 @@ def test_modexp_uncachable(
         new_memory_size=calldata_len,
     )
     setup_cost = setup.gas_cost(fork)
+    if fixed_opcode_count is not None:
+        rng = random.Random(42)
+        calldata = Bytes(
+            base_calldata[:96]
+            + rng.randbytes(base_length)
+            + base_calldata[96 + base_length :]
+        )
+        benchmark_test(
+            target_opcode=Precompile.MODEXP,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": calldata},
+            ),
+        )
+        return
 
     loop = WhileGas(
         body=attack_block,

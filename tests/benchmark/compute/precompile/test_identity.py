@@ -27,6 +27,7 @@ def test_identity(
     benchmark_test: BenchmarkTestFiller,
     fork: Fork,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
 ) -> None:
     """Benchmark IDENTITY precompile."""
     intrinsic_gas_calculator = fork.transaction_intrinsic_cost_calculator()
@@ -89,6 +90,7 @@ def test_identity_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     size: int,
 ) -> None:
     """Benchmark IDENTITY with unique input per call."""
@@ -130,6 +132,16 @@ def test_identity_uncachable(
         new_memory_size=size,
     )
     setup_cost = setup.gas_cost(fork)
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=Precompile.IDENTITY,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": Bytes(random.Random(42).randbytes(size))},
+            ),
+        )
+        return
 
     loop = WhileGas(
         body=attack_block,

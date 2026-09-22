@@ -15,6 +15,7 @@ from execution_testing import (
     JumpLoopGenerator,
     Op,
 )
+from execution_testing.benchmark import KeccakWitnessGenerator
 
 KECCAK_RATE = 136
 
@@ -139,5 +140,25 @@ def test_keccak_diff_mem_msg_sizes(
         code_generator=JumpLoopGenerator(
             setup=setup,
             attack_block=Op.MSTORE(Op.PUSH0, Op.SHA3(Op.PUSH0, msg_size)),
+        ),
+    )
+
+
+@pytest.mark.parametrize("input_length", [1, 32, 33, KECCAK_RATE])
+def test_keccak_workload_witness(
+    benchmark_test: BenchmarkTestFiller,
+    fixed_opcode_count: float | None,
+    input_length: int,
+    pytestconfig: pytest.Config,
+) -> None:
+    """Export KECCAK256 workloads across word and rate boundaries."""
+    if pytestconfig.getoption("benchmark_workload_export") is None:
+        pytest.skip("only generated for canonical workload export")
+    assert fixed_opcode_count is not None
+    benchmark_test(
+        target_opcode=Op.SHA3,
+        code_generator=KeccakWitnessGenerator(
+            opcode_count=round(fixed_opcode_count * 1000),
+            input_bytes=bytes([0xA5]) * input_length,
         ),
     )

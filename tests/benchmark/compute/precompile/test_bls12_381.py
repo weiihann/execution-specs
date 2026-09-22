@@ -392,6 +392,7 @@ def test_bls12_381_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     precompile_address: Address,
     ret_size: int,
     generate_calldata: Callable[[int], Bytes],
@@ -433,6 +434,16 @@ def test_bls12_381_uncachable(
         new_memory_size=input_size,
     )
     setup_cost = setup.gas_cost(fork)
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=target,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": generate_calldata(0)},
+            ),
+        )
+        return
 
     loop = WhileGas(body=attack_block, fork=fork)
 
@@ -488,6 +499,7 @@ def test_bls12_pairing_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     num_pairs: int,
 ) -> None:
     """Benchmark BLS12 pairing precompile with unique inputs per call."""
@@ -516,6 +528,24 @@ def test_bls12_pairing_uncachable(
     )
 
     setup = Op.CALLDATACOPY(0, 0, Op.CALLDATASIZE)
+    if fixed_opcode_count is not None:
+        opcode_count = int(round(fixed_opcode_count * 1000))
+        calldata = Bytes(
+            b"".join(
+                _generate_bls12_pairs(num_pairs, seed=42 + index)
+                for index in range(opcode_count)
+            )
+        )
+        benchmark_test(
+            target_opcode=Precompile.BLS12_PAIRING,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": calldata},
+            ),
+        )
+        return
+
     loop = While(
         body=attack_block,
         condition=Op.GT(Op.CALLDATASIZE, Op.MLOAD(Op.CALLDATASIZE)),

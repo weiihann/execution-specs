@@ -131,6 +131,7 @@ def test_shifts(
     fork: Fork,
     opcode: Op,
     gas_benchmark_value: int,
+    fixed_opcode_count: float | None,
 ) -> None:
     """
     Benchmark shift instructions with non-trivial arguments.
@@ -147,6 +148,15 @@ def test_shifts(
             shift_right_fn = sar
         case _:
             raise ValueError(f"Unexpected shift op: {opcode}")
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=opcode,
+            code_generator=JumpLoopGenerator(
+                setup=Op.PUSH1(1) + Op.PUSH32(2**256 - 1),
+                attack_block=(Op.DUP2 + Op.SHL + Op.DUP2 + opcode),
+            ),
+        )
+        return
 
     rng = random.Random(1)  # Use random with a fixed seed.
     initial_value = 2**256 - 1  # The initial value to be shifted; should be

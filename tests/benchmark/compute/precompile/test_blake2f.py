@@ -100,6 +100,7 @@ def test_blake2f_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     num_rounds: int,
 ) -> None:
     """
@@ -151,6 +152,21 @@ def test_blake2f_uncachable(
         new_memory_size=213,
     )
     setup_cost = setup.gas_cost(fork)
+    if fixed_opcode_count is not None:
+        base_calldata = bytes(Blake2bInput(rounds=num_rounds, f=True))
+        rng = random.Random(42)
+        calldata = Bytes(
+            base_calldata[:4] + rng.randbytes(64) + base_calldata[68:]
+        )
+        benchmark_test(
+            target_opcode=Precompile.BLAKE2F,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": calldata},
+            ),
+        )
+        return
 
     loop = WhileGas(
         body=attack_block,

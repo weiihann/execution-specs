@@ -27,6 +27,7 @@ def test_sha256(
     benchmark_test: BenchmarkTestFiller,
     fork: Fork,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
 ) -> None:
     """Benchmark SHA256 precompile."""
     intrinsic_gas_calculator = fork.transaction_intrinsic_cost_calculator()
@@ -94,6 +95,7 @@ def test_sha256_uncachable(
     fork: Fork,
     gas_benchmark_value: int,
     tx_gas_limit: int,
+    fixed_opcode_count: float | None,
     size: int,
 ) -> None:
     """Benchmark SHA256 with unique input per call."""
@@ -128,6 +130,16 @@ def test_sha256_uncachable(
         new_memory_size=size,
     )
     setup_cost = setup.gas_cost(fork)
+    if fixed_opcode_count is not None:
+        benchmark_test(
+            target_opcode=Precompile.SHA256,
+            code_generator=JumpLoopGenerator(
+                setup=setup,
+                attack_block=attack_block,
+                tx_kwargs={"data": Bytes(random.Random(42).randbytes(size))},
+            ),
+        )
+        return
 
     loop = WhileGas(
         body=attack_block,
