@@ -738,6 +738,22 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "chain. Default: 15000000."
         ),
     )
+    workload_export_group.addoption(
+        "--benchmark-workload-role",
+        action="store",
+        dest="benchmark_workload_role",
+        default="target",
+        type=str,
+        choices=["target", "calibration"],
+        help=(
+            "Campaign role of the workload export. 'target' (default) "
+            "exports pricing-target families only and never admits the "
+            "calibration drivers; 'calibration' exports the tightly scoped "
+            "straight-line calibration lane (family 'calibration') only. "
+            "Every exported case records the role as "
+            "parameters.campaign_role."
+        ),
+    )
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -2019,6 +2035,11 @@ def pytest_collection_modifyitems(
         if spec_type.discard_fixture_format_by_marks(fixture_format, markers):
             items_for_removal.append(i)
             continue
+
+        # Enforce the export lane at collection time: items whose family is
+        # not eligible for the configured campaign role are skipped, so they
+        # remain in the export as explicit unsupported entries instead of
+        # silently leaking across the target/calibration boundary.
         if (
             workload_export_session is not None
             and "benchmark" in Path(str(item.path)).parts
@@ -2028,8 +2049,8 @@ def pytest_collection_modifyitems(
                 family not in workload_export_session.families
             ):
                 exclusion_reason = (
-                    f"family '{family}' is not in the selected Osaka "
-                    "compute families"
+                    f"family '{family}' is not eligible for the "
+                    f"{workload_export_session.campaign_role} workload role"
                 )
             if exclusion_reason is not None:
                 item.add_marker(pytest.mark.skip(reason=exclusion_reason))

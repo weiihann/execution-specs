@@ -21,6 +21,7 @@ Witness constraints honored by the bytecode layout:
   would not bind the operation count to the result.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Dict
 
@@ -502,3 +503,189 @@ class KeccakWitnessGenerator(WitnessGenerator):
                 "keccak256 of the input is zero; choose a different input"
             )
         return (iterations * hash_int) % WORD_MODULUS
+
+
+CALIBRATION_WITNESS_MARKER: int = 0xCA11BDA5
+"""Completion marker stored/logged by straight-line calibration drivers."""
+
+
+@dataclass(kw_only=True)
+class StraightLineWitnessGenerator(BenchmarkCodeGenerator):
+    """
+    Fixed-count straight-line workload with an execution-completion witness.
+
+    The workload is a single contract whose code is
+    ``setup + attack_block * count + cleanup + witness_tail(count)``. Unlike
+    the two-level and jump-loop fixed-count layouts there is no outer loop
+    contract and no implicit per-iteration call or jump. The tail terminates
+    the top-level frame with STOP; explicit call drivers may execute STOP
+    in their callees as well. A non-empty final stack is legal, but the
+    stack must remain below the 1024-item limit at every repetition count.
+
+    Independent outcomes include the observed target-operation count
+    (checked against reference filling and native diagnostic counters),
+    receipt success, a storage slot and one receipt log. The log topic
+    records the requested count. Its data records either the completion
+    marker or a semantic value left by the workload's cleanup.
+
+    An optional callee contract (e.g. a STOP-only code body for warm
+    STATICCALL/CALL drivers) is deployed first; ``setup_builder`` and
+    ``attack_builder`` then receive its address so call arguments can embed
+    it while all setup work stays constant across count points.
+    """
+
+    attack_block: Bytecode = field(default_factory=Bytecode)
+    """Repeated body, or an empty default when attack_builder supplies it."""
+
+    cleanup: Bytecode = field(default_factory=Bytecode)
+    """Constant stack-draining epilogue executed before the witness tail."""
+
+    witness_marker: int = CALIBRATION_WITNESS_MARKER
+    """Deterministic nonzero value stored and logged by the witness tail."""
+
+    callee_code: Bytecode | None = None
+    """Optional contract deployed before the workload (warm call target)."""
+
+    setup_builder: Callable[[Address | None], Bytecode] | None = None
+    """Build fixed setup after the optional callee address is known."""
+
+    attack_builder: Callable[[Address | None], Bytecode] | None = None
+    """Build the repeated attack after the optional callee is deployed."""
+
+    witness_value_factory: Callable[[int], int] | None = None
+    """Optional semantic witness: maps the requested count to the value the
+    cleanup leaves on top of the stack (e.g. memory[0] after a copied or
+    stored word). When set, no marker is pushed and the tail consumes the
+    stack value, so the exported oracle binds the workload's dataflow, not
+    just its completion."""
+
+    _witness_value: int = field(
+        init=False, default=CALIBRATION_WITNESS_MARKER
+    )
+
+    _opcode_count: int = field(default=0, init=False)
+    _witness_contract_address: Address | None = field(
+        default=None, init=False
+    )
+
+    @override
+    def deploy_contracts(self, *, pre: Any, fork: Fork) -> Address:
+        """Straight-line workloads only support fixed-count mode."""
+        raise RuntimeError(
+            "straight-line generators require --fixed-opcode-count mode; "
+            "gas-exhaustion filling cannot bound a straight-line workload"
+        )
+
+    def requested_opcode_count(self) -> int:
+        """Return the exact target-operation count requested on the CLI."""
+        if self.fixed_opcode_count is None:
+            raise ValueError(
+                "straight-line generators require a fixed opcode count"
+            )
+        count = int(round(self.fixed_opcode_count * 1000))
+        if count < 0:
+            raise ValueError(
+                "fixed_opcode_count must be non-negative, got "
+                f"{self.fixed_opcode_count}"
+            )
+        return count
+
+    @override
+    def deploy_fix_count_contracts(self, *, pre: Any, fork: Fork) -> Address:
+        """Deploy the workload contract and compute its oracle."""
+        count = self.requested_opcode_count()
+        self._witness_value = (
+            self.witness_value_factory(count)
+            if self.witness_value_factory is not None
+            else self.witness_marker
+        )
+        if count > 0 and self._witness_value == 0:
+            raise ValueError(
+                "straight-line witness value is zero for a positive "
+                "operation count; the workload inputs would not observably "
+                "bind the operation count"
+            )
+        callee_address = (
+            pre.deploy_contract(code=self.callee_code)
+            if self.callee_code is not None
+            else None
+        )
+        setup = (
+            self.setup_builder(callee_address)
+            if self.setup_builder is not None
+            else self.setup
+        )
+        attack = (
+            self.attack_builder(callee_address)
+            if self.attack_builder is not None
+            else self.attack_block
+        )
+        if count > 0 and len(attack) == 0:
+            raise ValueError(
+                "straight-line attack block must not be empty for a "
+                "positive operation count"
+            )
+        code = self.assemble_straight_line_code(
+            setup=setup, attack=attack, count=count
+        )
+        self._validate_code_size(code, fork)
+        self._witness_contract_address = pre.deploy_contract(code=code)
+        self._contract_address = self._witness_contract_address
+        self._opcode_count = count
+        return self._contract_address
+
+    def assemble_straight_line_code(
+        self, *, setup: Bytecode, attack: Bytecode, count: int
+    ) -> Bytecode:
+        """Return the deployed code layout.
+
+        ``setup + attack * count + cleanup + <witness value> + tail`` where
+        the witness value is either pushed as the constant marker, or, when
+        a ``witness_value_factory`` is configured, already sits on top of
+        the stack after ``cleanup`` and nothing is pushed.
+        """
+        witness_value = (
+            Bytecode()
+            if self.witness_value_factory is not None
+            else push_int(self.witness_marker)
+        )
+        return (
+            setup
+            + attack * count
+            + self.cleanup
+            + witness_value
+            + witness_tail(count)
+        )
+
+    def expected_post_storage(self) -> Dict[Address, Dict[int, int]]:
+        """Return the fill-time expected storage of the witness."""
+        assert self._witness_contract_address is not None
+        return {
+            self._witness_contract_address: {
+                WITNESS_SLOT: self._witness_value
+            }
+        }
+
+    def witness_report(self) -> Dict[str, Any]:
+        """Return the independently computed witness expectations."""
+        assert self._witness_contract_address is not None
+        return {
+            "storage": self.expected_post_storage(),
+            "logs": [
+                {
+                    "address": self._witness_contract_address,
+                    "topics": [self._opcode_count],
+                    "data": self._witness_value,
+                }
+            ],
+            "info": {
+                "accumulator": (
+                    "straight_line_semantic_witness"
+                    if self.witness_value_factory is not None
+                    else "straight_line_completion_marker"
+                ),
+                "opcode_count": self._opcode_count,
+                "storage_slot": WITNESS_SLOT,
+                "witness_value": self._witness_value,
+            },
+        }

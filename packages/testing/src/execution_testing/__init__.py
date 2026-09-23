@@ -22,6 +22,7 @@ from .benchmark import (
     BenchmarkCodeGenerator,
     ExtCallGenerator,
     JumpLoopGenerator,
+    StraightLineWitnessGenerator,
 )
 from .checklists import EIPChecklist
 from .exceptions import (
@@ -222,6 +223,7 @@ __all__ = (
     "StateTest",
     "StateTestFiller",
     "Storage",
+    "StraightLineWitnessGenerator",
     "Switch",
     "SystemCallPhase",
     "SystemContractInteractionBase",

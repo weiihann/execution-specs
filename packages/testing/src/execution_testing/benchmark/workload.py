@@ -30,7 +30,7 @@ from execution_testing.specs.benchmark import (
     BenchmarkTest,
     OpcodeTarget,
 )
-from execution_testing.vm import Op
+from execution_testing.vm import Bytecode, Op
 
 WORKLOAD_SCHEMA_VERSION = 2
 """Schema version of the exported workload file."""
@@ -55,6 +55,31 @@ account-access, system, log, scenario and block-access-list benchmarks stay in
 the export as unsupported entries with a reason instead of being silently
 dropped.
 """
+
+CALIBRATION_FAMILY = "calibration"
+"""Family of the calibration-only export lane: straight-line supporting-opcode
+driver fixtures used by the glue estimator, never pricing targets."""
+
+CALIBRATION_COMPUTE_FAMILIES = frozenset({CALIBRATION_FAMILY})
+"""
+Families eligible for the calibration-only lane. The lane is deliberately
+tightly scoped: only the dedicated module
+``tests/benchmark/compute/calibration/test_glue.py`` classifies to the
+calibration family, and it can never be admitted to a target-role export.
+"""
+
+CAMPAIGN_ROLES = frozenset({"target", "calibration"})
+"""Export lanes stamped on every case as ``parameters.campaign_role``."""
+
+_CALIBRATION_MODULE_PARTS = (
+    "tests",
+    "benchmark",
+    "compute",
+    "calibration",
+    "test_glue.py",
+)
+"""The one dedicated calibration module path (suffix-compare, lower-cased
+path components) admitted to the calibration lane."""
 
 _INSTRUCTION_FAMILIES = {
     "test_arithmetic.py": "arithmetic",
@@ -138,13 +163,23 @@ def _int_to_word(value: int) -> str:
 
 
 def _source_parameter_value(value: Any) -> Any:
-    """Serialize a selected pytest parameter without losing byte values."""
+    """Serialize a selected pytest parameter without losing byte values.
+
+    Values keep their actual content: byte payloads become hex, opcode
+    members keep their mnemonic, and callables (functions, classes, opcode
+    factories) serialize to their stable ``module.qualname`` identity instead
+    of a process-address ``repr`` that would change the workload identity on
+    every export run.
+    """
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, (bytes, bytearray, Address)):
         return _bytes_to_hex(value)
     if isinstance(value, OpcodeTarget):
         return value.name
+    if isinstance(value, Bytecode):
+        # Op members are Bytecode instances; their str() is the mnemonic.
+        return str(value)
     if isinstance(value, (list, tuple)):
         return [_source_parameter_value(entry) for entry in value]
     if isinstance(value, dict):
@@ -152,6 +187,14 @@ def _source_parameter_value(value: Any) -> Any:
             str(key): _source_parameter_value(entry)
             for key, entry in value.items()
         }
+    module = getattr(value, "__module__", None)
+    qualname = getattr(value, "__qualname__", None)
+    if (
+        callable(value)
+        and isinstance(module, str)
+        and isinstance(qualname, str)
+    ):
+        return f"{module}.{qualname}"
     return str(value)
 
 
@@ -312,11 +355,20 @@ def classify_family(module_path: Path | str) -> tuple[str, str | None]:
     Classify a benchmark test module into a workload family.
 
     Returns the family and, for precompile modules only, a blocking reason.
+    Only the exact dedicated module path suffix
+    ``tests/benchmark/compute/calibration/test_glue.py`` classifies to the
+    calibration-only family; a directory merely named ``calibration``
+    elsewhere does not.
     """
     path = Path(module_path)
     parts = {part.lower() for part in path.parts}
     name = path.name
 
+    module_parts = tuple(
+        part.lower() for part in path.parts[-len(_CALIBRATION_MODULE_PARTS) :]
+    )
+    if module_parts == _CALIBRATION_MODULE_PARTS:
+        return CALIBRATION_FAMILY, None
     if "precompile" in parts:
         return "precompile", None
     if "scenario" in parts:
@@ -387,14 +439,21 @@ class WorkloadExportSession:
         revision: str,
         tx_gas_cap: int,
         fixed_count_mode: bool,
+        campaign_role: str = "target",
     ) -> None:
         """Create a session for one fill process."""
+        if campaign_role not in CAMPAIGN_ROLES:
+            raise ValueError(
+                f"unknown campaign role {campaign_role!r}; "
+                f"valid roles: {sorted(CAMPAIGN_ROLES)}"
+            )
         self.output_path = output_path
         self.families = frozenset(families)
         self.seed = seed
         self.revision = revision
         self.tx_gas_cap = tx_gas_cap
         self.fixed_count_mode = fixed_count_mode
+        self.campaign_role = campaign_role
         self._cases: Dict[str, WorkloadCase] = {}
 
     @classmethod
@@ -402,6 +461,12 @@ class WorkloadExportSession:
         cls, config: Any, *, revision: str
     ) -> "WorkloadExportSession":
         """Build a session from the fill command line configuration."""
+        campaign_role = config.getoption("benchmark_workload_role")
+        eligible = (
+            CALIBRATION_COMPUTE_FAMILIES
+            if campaign_role == "calibration"
+            else OSAKA_COMPUTE_FAMILIES
+        )
         families_option = config.getoption("benchmark_workload_families")
         if families_option:
             families = [
@@ -409,15 +474,15 @@ class WorkloadExportSession:
                 for family in families_option.split(",")
                 if family.strip()
             ]
-            unknown = set(families) - OSAKA_COMPUTE_FAMILIES
+            unknown = set(families) - eligible
             if unknown:
                 raise pytest.UsageError(
-                    f"unknown benchmark workload families "
-                    f"{sorted(unknown)}; valid families: "
-                    f"{sorted(OSAKA_COMPUTE_FAMILIES)}"
+                    f"families {sorted(unknown)} are not eligible for the "
+                    f"{campaign_role} workload role; valid families: "
+                    f"{sorted(eligible)}"
                 )
         else:
-            families = sorted(OSAKA_COMPUTE_FAMILIES)
+            families = sorted(eligible)
 
         seed = int(config.getoption("benchmark_workload_seed"))
         if seed < 0:
@@ -432,6 +497,7 @@ class WorkloadExportSession:
             tx_gas_cap=int(config.getoption("benchmark_workload_tx_gas_cap")),
             fixed_count_mode=config.getoption("fixed_opcode_count")
             is not None,
+            campaign_role=campaign_role,
         )
 
     def capture_filled_test(
@@ -489,6 +555,7 @@ class WorkloadExportSession:
             "workload_mode": (
                 "fixed_count" if self.fixed_count_mode else "gas_exhaustion"
             ),
+            "campaign_role": self.campaign_role,
             "source_parameters": _source_parameters(item),
         }
 
@@ -625,8 +692,9 @@ class WorkloadExportSession:
         if family not in self.families:
             return (
                 "unsupported",
-                f"family '{family}' is not in the selected Osaka compute "
-                f"families {sorted(self.families)}",
+                f"family '{family}' is not eligible for the "
+                f"{self.campaign_role} workload role; selected families: "
+                f"{sorted(self.families)}",
             )
         assert test is not None
         if test.fork.name() != CANONICAL_FORK:
