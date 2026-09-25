@@ -154,7 +154,11 @@ def test_keccak_workload_witness(
     """Export KECCAK256 workloads across word and rate boundaries."""
     if pytestconfig.getoption("benchmark_workload_export") is None:
         pytest.skip("only generated for canonical workload export")
-    assert fixed_opcode_count is not None
+    if fixed_opcode_count is None:
+        pytest.skip(
+            "witness workloads pin an exact operation count; they require "
+            "--fixed-opcode-count and cannot be exported as gas-budget work"
+        )
     benchmark_test(
         target_opcode=Op.SHA3,
         code_generator=KeccakWitnessGenerator(

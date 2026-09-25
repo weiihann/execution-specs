@@ -168,7 +168,11 @@ def test_add_workload_witness(
     """Export an ADD workload whose output binds its exact target count."""
     if pytestconfig.getoption("benchmark_workload_export") is None:
         pytest.skip("only generated for canonical workload export")
-    assert fixed_opcode_count is not None
+    if fixed_opcode_count is None:
+        pytest.skip(
+            "witness workloads pin an exact operation count; they require "
+            "--fixed-opcode-count and cannot be exported as gas-budget work"
+        )
     benchmark_test(
         target_opcode=Op.ADD,
         code_generator=AddWitnessGenerator(
@@ -444,6 +448,7 @@ def test_mod_arithmetic(
     )
 
     benchmark_test(
+        target_opcode=opcode,
         tx=tx,
     )
 

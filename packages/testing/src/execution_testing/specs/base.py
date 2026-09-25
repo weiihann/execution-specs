@@ -98,6 +98,11 @@ class FillResult(BaseModel):
     benchmark_gas_used: int | None = None
     benchmark_block_gas_used: int | None = None
     benchmark_opcode_count: OpcodeCount | None = None
+    benchmark_receipt_statuses: List[int | None] | None = None
+    """
+    Receipt status of every transaction in the measured (last) benchmark
+    block, as executed by the reference transition tool.
+    """
     post_verifications: PostVerifications | None = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
 

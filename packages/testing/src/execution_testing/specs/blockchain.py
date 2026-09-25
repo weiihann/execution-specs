@@ -736,6 +736,14 @@ def _split_blocks_by_phase(blocks: List[Block]) -> List[Block]:
     return out
 
 
+def _receipt_statuses(built_block: BuiltBlock) -> List[int | None]:
+    """Return each receipt's status, ``None`` where the tool omitted it."""
+    return [
+        None if receipt.status is None else int(receipt.status)
+        for receipt in built_block.result.receipts
+    ]
+
+
 class BlockchainTest(BaseTest):
     """Filler type that tests multiple blocks (valid or invalid) in a chain."""
 
@@ -1266,6 +1274,7 @@ class BlockchainTest(BaseTest):
         benchmark_gas_used: int | None = None
         benchmark_block_gas_used: int | None = None
         benchmark_opcode_count: OpcodeCount | None = None
+        benchmark_receipt_statuses: List[int | None] | None = None
         for i, block in enumerate(self.blocks):
             # This is the most common case, the RLP needs to be constructed
             # based on the transactions to be included in the block.
@@ -1289,6 +1298,8 @@ class BlockchainTest(BaseTest):
                     "test `blockchain_test_engine_only`."
                 )
             is_last_block = block is self.blocks[-1]
+            if is_last_block:
+                benchmark_receipt_statuses = _receipt_statuses(built_block)
             if is_last_block and self.operation_mode == OpMode.BENCHMARKING:
                 benchmark_gas_used = built_block.cumulative_gas_used()
                 benchmark_block_gas_used = built_block.block_gas_used()
@@ -1359,6 +1370,7 @@ class BlockchainTest(BaseTest):
             benchmark_gas_used=benchmark_gas_used,
             benchmark_block_gas_used=benchmark_block_gas_used,
             benchmark_opcode_count=benchmark_opcode_count,
+            benchmark_receipt_statuses=benchmark_receipt_statuses,
             post_verifications=PostVerifications.from_alloc(self.post),
         )
 
@@ -1383,6 +1395,7 @@ class BlockchainTest(BaseTest):
         benchmark_gas_used: int | None = None
         benchmark_block_gas_used: int | None = None
         benchmark_opcode_count: OpcodeCount | None = None
+        benchmark_receipt_statuses: List[int | None] | None = None
         for block in self.blocks:
             built_block = self.generate_block_data(
                 t8n=t8n,
@@ -1392,6 +1405,8 @@ class BlockchainTest(BaseTest):
             )
             block_number = int(built_block.header.number)
             is_last_block = block is self.blocks[-1]
+            if is_last_block:
+                benchmark_receipt_statuses = _receipt_statuses(built_block)
             if is_last_block and self.operation_mode == OpMode.BENCHMARKING:
                 benchmark_gas_used = built_block.cumulative_gas_used()
                 benchmark_block_gas_used = built_block.block_gas_used()
@@ -1507,6 +1522,7 @@ class BlockchainTest(BaseTest):
             benchmark_gas_used=benchmark_gas_used,
             benchmark_block_gas_used=benchmark_block_gas_used,
             benchmark_opcode_count=benchmark_opcode_count,
+            benchmark_receipt_statuses=benchmark_receipt_statuses,
             post_verifications=PostVerifications.from_alloc(self.post),
         )
 

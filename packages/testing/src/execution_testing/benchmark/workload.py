@@ -71,6 +71,14 @@ calibration family, and it can never be admitted to a target-role export.
 CAMPAIGN_ROLES = frozenset({"target", "calibration"})
 """Export lanes stamped on every case as ``parameters.campaign_role``."""
 
+WORKLOAD_MODES = frozenset({"fixed_count", "gas_budget"})
+"""
+Export work modes. ``fixed_count`` exports one fixed-work transaction per
+case (``--fixed-opcode-count``); ``gas_budget`` exports one block per case
+whose single-logical workload is split into per-transaction gas slices at
+the fork's transaction gas limit cap (``--gas-benchmark-values``).
+"""
+
 _CALIBRATION_MODULE_PARTS = (
     "tests",
     "benchmark",
@@ -244,11 +252,18 @@ class WorkloadGenerator(BaseModel):
 
 
 class WorkloadTransaction(BaseModel):
-    """Recovered transaction intent using the sender materialized by EEST."""
+    """
+    Signing-capable transaction intent.
+
+    The worker re-signs each transaction for its own chain identity from
+    `secret_key` (an EEST test key, never a real secret); the exported
+    fields are exactly the intent the fill executed.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     sender: str
+    secret_key: str
     to: str
     data: str
     value: str
@@ -406,9 +421,19 @@ def _serialize_transactions(test: BenchmarkTest) -> List[WorkloadTransaction]:
                     f"transaction to {tx.to} in {test} has no materialized "
                     "sender"
                 )
+            secret_key = tx.secret_key
+            if secret_key is None:
+                secret_key = tx.sender.key
+            if secret_key is None:
+                raise ValueError(
+                    f"transaction to {tx.to} in {test} has neither a secret "
+                    "key nor a key-bearing sender; cannot export signing "
+                    "metadata"
+                )
             transactions.append(
                 WorkloadTransaction(
                     sender=_bytes_to_hex(tx.sender),
+                    secret_key=_bytes_to_hex(secret_key),
                     to=_bytes_to_hex(tx.to),
                     data=_bytes_to_hex(tx.data),
                     value=_int_to_hex(int(tx.value)),
@@ -416,6 +441,47 @@ def _serialize_transactions(test: BenchmarkTest) -> List[WorkloadTransaction]:
                 )
             )
     return transactions
+
+
+def _case_id(item: Any) -> str:
+    """
+    Return the format-free, worker-independent identity of a filled item.
+
+    Parallel fills tag node IDs with an ``@t8n-cache-*`` xdist group; the
+    case identity must not depend on whether or how the fill was spread.
+    """
+    case_id = strip_fixture_format_from_node(item)
+    base, _, suffix = case_id.rpartition("@")
+    return base if base and suffix.startswith("t8n-cache-") else case_id
+
+
+def _expected_successes(
+    test: BenchmarkTest, fill_result: FillResult | None, tx_count: int
+) -> List[bool]:
+    """
+    Return the independent receipt-status oracle for each transaction.
+
+    The reference transition tool's receipts are authoritative: gas-budget
+    workloads run until their gas is exhausted, so their transactions end
+    in an exceptional halt rather than success. A declared
+    ``expected_receipt_status`` is the fallback when the fill recorded no
+    per-transaction statuses; an undeclared status is never assumed.
+    """
+    statuses = (
+        None if fill_result is None else fill_result.benchmark_receipt_statuses
+    )
+    if (
+        statuses is not None
+        and len(statuses) == tx_count
+        and all(status is not None for status in statuses)
+    ):
+        return [status != 0 for status in statuses]
+    if test.expected_receipt_status is not None:
+        return [test.expected_receipt_status != 0] * tx_count
+    raise ValueError(
+        f"{test}: no receipt-status oracle for {tx_count} transactions; "
+        "the fill recorded no statuses and the test declares none"
+    )
 
 
 class WorkloadExportSession:
@@ -438,7 +504,7 @@ class WorkloadExportSession:
         seed: int,
         revision: str,
         tx_gas_cap: int,
-        fixed_count_mode: bool,
+        workload_mode: str,
         campaign_role: str = "target",
     ) -> None:
         """Create a session for one fill process."""
@@ -447,12 +513,17 @@ class WorkloadExportSession:
                 f"unknown campaign role {campaign_role!r}; "
                 f"valid roles: {sorted(CAMPAIGN_ROLES)}"
             )
+        if workload_mode not in WORKLOAD_MODES:
+            raise ValueError(
+                f"unknown workload mode {workload_mode!r}; "
+                f"valid modes: {sorted(WORKLOAD_MODES)}"
+            )
         self.output_path = output_path
         self.families = frozenset(families)
         self.seed = seed
         self.revision = revision
         self.tx_gas_cap = tx_gas_cap
-        self.fixed_count_mode = fixed_count_mode
+        self.workload_mode = workload_mode
         self.campaign_role = campaign_role
         self._cases: Dict[str, WorkloadCase] = {}
 
@@ -489,14 +560,24 @@ class WorkloadExportSession:
             raise pytest.UsageError(
                 "--benchmark-workload-seed must be non-negative"
             )
+        if config.getoption("fixed_opcode_count") is not None:
+            workload_mode = "fixed_count"
+        elif config.getoption("gas_benchmark_value") is not None:
+            workload_mode = "gas_budget"
+        else:
+            raise pytest.UsageError(
+                "--benchmark-workload-export requires --fixed-opcode-count "
+                "or --gas-benchmark-values; unconstrained gas-exhaustion "
+                "workloads have neither fixed work nor a fixed transaction "
+                "count"
+            )
         return cls(
             output_path=Path(config.getoption("benchmark_workload_export")),
             families=families,
             seed=seed,
             revision=revision,
             tx_gas_cap=int(config.getoption("benchmark_workload_tx_gas_cap")),
-            fixed_count_mode=config.getoption("fixed_opcode_count")
-            is not None,
+            workload_mode=workload_mode,
             campaign_role=campaign_role,
         )
 
@@ -547,14 +628,12 @@ class WorkloadExportSession:
         fill_result: FillResult | None,
     ) -> WorkloadCase:
         """Build a workload case from a filled test or a skip record."""
-        case_id = strip_fixture_format_from_node(item)
+        case_id = _case_id(item)
         module_path = Path(str(item.path))
         family, precompile_reason = classify_family(module_path)
 
         parameters: Dict[str, Any] = {
-            "workload_mode": (
-                "fixed_count" if self.fixed_count_mode else "gas_exhaustion"
-            ),
+            "workload_mode": self.workload_mode,
             "campaign_role": self.campaign_role,
             "source_parameters": _source_parameters(item),
         }
@@ -583,6 +662,10 @@ class WorkloadExportSession:
 
             transactions = _serialize_transactions(test)
             parameters["tx_count"] = len(transactions)
+
+            if self.workload_mode == "gas_budget":
+                parameters["gas_budget"] = int(test.gas_benchmark_value)
+
             pre_state = _serialize_pre(test.pre)
 
             if family == "precompile":
@@ -635,12 +718,15 @@ class WorkloadExportSession:
                         )
                     )
 
+            successes = _expected_successes(
+                test, fill_result, len(transactions)
+            )
             receipts = [
                 WorkloadExpectedReceipt(
-                    success=(test.expected_receipt_status != 0),
+                    success=success,
                     logs=expected_logs if index == 0 else [],
                 )
-                for index in range(len(transactions))
+                for index, success in enumerate(successes)
             ]
             expected = WorkloadExpected(
                 receipts=receipts, storage=expected_storage
@@ -709,7 +795,7 @@ class WorkloadExportSession:
                 "selected precompile address is not exposed by this EEST "
                 "case; semantic target counts require one exact address",
             )
-        if self.fixed_count_mode and test.code_generator is None:
+        if self.workload_mode == "fixed_count" and test.code_generator is None:
             return (
                 "unsupported",
                 "gas-driven workload (no fixed-count code generator); its "

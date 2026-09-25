@@ -37,6 +37,7 @@ class _FakeConfig:
             "benchmark_workload_tx_gas_cap": 15_000_000,
             "benchmark_workload_role": "target",
             "fixed_opcode_count": 0.25,
+            "gas_benchmark_value": None,
         }
         self._options.update(options)
 

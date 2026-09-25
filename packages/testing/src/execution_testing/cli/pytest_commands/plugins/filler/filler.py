@@ -685,8 +685,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help=(
             "Additionally write every filled benchmark test to the "
             "canonical compute workload JSON at this path, for consumption "
-            "by the benchmark campaign controller and the evm2 execution "
-            "worker. Requires --fork Osaka."
+            "by the benchmark campaign controller and the native execution "
+            "workers. Requires --fork Osaka and exactly one benchmark mode: "
+            "--fixed-opcode-count (fixed work per case) or "
+            "--gas-benchmark-values (a gas-budget block per case)."
         ),
     )
     workload_export_group.addoption(
@@ -920,13 +922,6 @@ def pytest_configure(config: pytest.Config) -> None:
                 "--benchmark-workload-export requires exactly "
                 f"--fork {CANONICAL_FORK}; got {single_fork or 'none'!r}. "
                 "The compute workload schema is Osaka-scoped.",
-                returncode=pytest.ExitCode.USAGE_ERROR,
-            )
-        if config.getoption("fixed_opcode_count") is None:
-            pytest.exit(
-                "--benchmark-workload-export requires --fixed-opcode-count; "
-                "gas-exhaustion workloads do not have fixed work or a fixed "
-                "transaction count.",
                 returncode=pytest.ExitCode.USAGE_ERROR,
             )
         if config.getoption("benchmark_workload_tx_gas_cap") <= 0:
