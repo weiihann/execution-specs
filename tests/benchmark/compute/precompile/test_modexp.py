@@ -9,6 +9,7 @@ from execution_testing import (
     BenchmarkTestFiller,
     Block,
     Bytes,
+    Conditional,
     Fork,
     JumpLoopGenerator,
     Op,
@@ -617,7 +618,11 @@ def test_modexp_uncachable(
     fixed_opcode_count: float | None,
     mod_exp_input: ModExpInput,
 ) -> None:
-    """Benchmark MODEXP with unique input per call."""
+    """
+    Benchmark MODEXP with unique input per call.
+
+    Retain the final gas-budget slice even when it fits no full call.
+    """
     base_length = len(mod_exp_input.base)
     intrinsic_gas_calculator = fork.transaction_intrinsic_cost_calculator()
 
@@ -678,7 +683,14 @@ def test_modexp_uncachable(
         body=attack_block,
         fork=fork,
     )
-    code = setup + loop
+    iteration_cost = loop.gas_cost(fork)
+    minimum_gas = iteration_cost + (precompile_cost + 62) // 63
+    guarded_loop = Conditional(
+        condition=Op.GT(Op.GAS, minimum_gas),
+        if_true=loop,
+    )
+    code = setup + guarded_loop
+    setup_cost += guarded_loop.gas_cost(fork) - iteration_cost
     attack_contract_address = pre.deploy_contract(code=code)
 
     txs: list[Transaction] = []
@@ -700,9 +712,8 @@ def test_modexp_uncachable(
             return_cost_deducted_prior_execution=True,
         )
         gas_for_loop = per_tx_gas - intrinsic - setup_cost
-        if gas_for_loop < loop.gas_cost(fork):
-            break
-        expected_opcode_count += gas_for_loop // loop.gas_cost(fork)
+        if gas_for_loop > minimum_gas:
+            expected_opcode_count += gas_for_loop // iteration_cost
 
         txs.append(
             Transaction(

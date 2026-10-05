@@ -10,6 +10,7 @@ from execution_testing import (
     BenchmarkTestFiller,
     Block,
     Bytes,
+    Conditional,
     Fork,
     JumpLoopGenerator,
     Op,
@@ -705,7 +706,11 @@ def test_ec_pairing(
     fixed_opcode_count: float | None,
     num_pairs: int,
 ) -> None:
-    """Benchmark ecpairing precompile with unique inputs per call."""
+    """
+    Benchmark ecpairing precompile with unique inputs per call.
+
+    Retain the final gas-budget slice even when it fits no full call.
+    """
     pair_size = num_pairs * 192
     gsc = fork.gas_costs()
     intrinsic_gas_calculator = fork.transaction_intrinsic_cost_calculator()
@@ -752,15 +757,16 @@ def test_ec_pairing(
         )
         return
 
-    loop = While(
-        body=attack_block,
-        condition=Op.GT(Op.CALLDATASIZE, Op.MLOAD(Op.CALLDATASIZE)),
-    )
-    code = setup + loop
+    condition = Op.GT(Op.CALLDATASIZE, Op.MLOAD(Op.CALLDATASIZE))
+    loop = While(body=attack_block, condition=condition)
+    guarded_loop = Conditional(condition=condition, if_true=loop)
+    code = setup + guarded_loop
     attack_contract_address = pre.deploy_contract(code=code)
 
     iteration_cost = loop.gas_cost(fork)
-    setup_cost = setup.gas_cost(fork)
+    setup_cost = (
+        setup.gas_cost(fork) + guarded_loop.gas_cost(fork) - iteration_cost
+    )
 
     # Conservative per-variant estimate for sizing the calldata:
     # one loop iteration + worst-case calldata intrinsic (all non-zero)
@@ -784,7 +790,7 @@ def test_ec_pairing(
     while remaining_gas > 0:
         per_tx_gas = min(tx_gas_limit, remaining_gas)
         per_tx_variants = max(
-            1, (per_tx_gas - fixed_overhead) // per_variant_gas
+            0, (per_tx_gas - fixed_overhead) // per_variant_gas
         )
         calldata = Bytes(
             b"".join(
@@ -804,9 +810,8 @@ def test_ec_pairing(
             - math.ceil(len(calldata) / 32) * gsc.OPCODE_COPY_PER_WORD
             - mem_exp(new_bytes=len(calldata) + 32)
         )
+        assert gas_for_loop >= per_tx_variants * iteration_cost
 
-        if gas_for_loop < per_tx_variants * iteration_cost:
-            break
         expected_opcode_count += per_tx_variants
 
         txs.append(
