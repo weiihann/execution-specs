@@ -141,8 +141,8 @@ class ModExpInput(TestParameterGroup):
         # Extract up to 32 bytes of exponent data
         exp_head_bytes = raw[exp_start : exp_start + min(32, exponent_length)]
 
-        # Pad with zeros if less than 32 bytes
-        exp_head_bytes = exp_head_bytes.rjust(32, b"\0")
+        # Missing bytes are zeros at the right, within the declared head.
+        exp_head_bytes = exp_head_bytes.ljust(min(32, exponent_length), b"\0")
 
         return int.from_bytes(exp_head_bytes[:32], byteorder="big")
 

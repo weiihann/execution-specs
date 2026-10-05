@@ -17,7 +17,7 @@ from execution_testing.vm import Op
 from ..tools_code import GasConsumer
 from ..tools_code.generators import UNPAYABLE_GAS
 
-GAS_TARGETS = [0, 1, 5, 11, 12, 13, 100, 1_000, 100_000, 30_000_000]
+GAS_TARGETS = [0, 2, 5, 11, 12, 13, 100, 1_000, 100_000, 30_000_000]
 
 
 @pytest.mark.parametrize("gas", GAS_TARGETS)
@@ -27,35 +27,50 @@ def test_gas_consumer_exact_cost(fork: Fork, gas: int) -> None:
     assert GasConsumer(gas=gas, fork=fork).gas_cost(fork) == gas
 
 
+@pytest.mark.parametrize("gas", [1, 3])
+@pytest.mark.parametrize("fork", get_forks(), ids=lambda fork: fork.name())
+def test_gas_consumer_targets_below_two_jumpdests(
+    fork: Fork, gas: int
+) -> None:
+    """
+    Verify 1 and 3 gas are consumed only where `JUMPDEST` costs 1 gas.
+    """
+    if Op.JUMPDEST.gas_cost(fork) == 1:
+        assert GasConsumer(gas=gas, fork=fork).gas_cost(fork) == gas
+    else:
+        with pytest.raises(ValueError):
+            GasConsumer(gas=gas, fork=fork)
+
+
+@pytest.mark.parametrize("remainder", [1, 3])
+@pytest.mark.parametrize("words", [1, 2, 1_000])
+@pytest.mark.parametrize("fork", get_forks(), ids=lambda fork: fork.name())
+def test_gas_consumer_expansion_remainder(
+    fork: Fork, words: int, remainder: int
+) -> None:
+    """
+    Verify a target just above a whole-word expansion is consumed exactly.
+    """
+    memory_size = words * 32
+    expansion = Op.MSTORE8(memory_size - 1, 0, new_memory_size=memory_size)
+    gas = expansion.gas_cost(fork) + remainder
+    consumer = GasConsumer(gas=gas, fork=fork)
+    assert consumer.gas_cost(fork) == gas
+    assert consumer.popped_stack_items == 0
+    assert consumer.pushed_stack_items == 0
+    assert not consumer.terminating
+    follow_on = GasConsumer(
+        gas=100_000, fork=fork, previous_memory_size=consumer.memory_size
+    )
+    assert (consumer + follow_on).gas_cost(fork) == gas + 100_000
+
+
 @pytest.mark.parametrize("gas", GAS_TARGETS)
 def test_gas_consumer_leaves_no_state_gas(gas: int) -> None:
     """Verify the whole target lands on the execution dimension."""
     consumer = GasConsumer(gas=gas, fork=Amsterdam)
     assert consumer.state_cost(Amsterdam) == 0
     assert consumer.execution_cost(Amsterdam) == gas
-
-
-@pytest.mark.parametrize(
-    "gas,expected_length",
-    [
-        pytest.param(0, 0, id="nothing_to_consume"),
-        pytest.param(5, 5, id="below_the_cheapest_expansion"),
-        pytest.param(11, 11, id="one_gas_below_the_cheapest_expansion"),
-        pytest.param(12, 5, id="the_cheapest_expansion"),
-    ],
-)
-def test_gas_consumer_small_targets(gas: int, expected_length: int) -> None:
-    """
-    Verify targets too small for a memory expansion fall back to `JUMPDEST`.
-
-    One word of expansion costs 12 gas at `Shanghai`: three each for the
-    two pushes and the `MSTORE8`, and three for the word.
-    """
-    consumer = GasConsumer(gas=gas, fork=Shanghai)
-    assert len(consumer) == expected_length
-    assert consumer.gas_cost(Shanghai) == gas
-    if gas < 12:
-        assert bytes(consumer) == bytes(Op.JUMPDEST) * gas
 
 
 def test_gas_consumer_is_compact() -> None:

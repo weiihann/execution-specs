@@ -93,9 +93,13 @@ def exceeds_tx_gas_cap(
 
 
 @pytest.fixture
-def expected_tx_cap_fail() -> bool:
-    """Whether this test is expected to fail due to transaction gas cap."""
-    return False
+def expected_tx_cap_fail(
+    fork: Fork, gas_old: int | None, gas_new: int | None
+) -> bool:
+    """Whether the vector's expected charge exceeds the transaction cap."""
+    expected_gas = gas_new if fork.is_eip_enabled(7883) else gas_old
+    cap = fork.transaction_gas_limit_cap()
+    return expected_gas is not None and cap is not None and expected_gas > cap
 
 
 @pytest.fixture

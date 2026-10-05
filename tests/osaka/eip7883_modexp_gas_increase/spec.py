@@ -117,9 +117,8 @@ class Spec7883(Spec):
 
     LARGE_BASE_MODULUS_MULTIPLIER = 2
     EXPONENT_BYTE_MULTIPLIER = 16
-    # NewL1 compute repricing: ceil(complexity * iterations * 29 / 5)
-    GAS_NUMERATOR = 29
-    GAS_DIVISOR = 5  # Overrides the original Spec class GAS_DIVISOR
+    GAS_NUMERATOR = 43
+    GAS_DIVISOR = 5
 
     @classmethod
     def calculate_multiplication_complexity(

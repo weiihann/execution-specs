@@ -69,10 +69,12 @@ def test_contract_creation_oog_dont_leave_empty_contract_via_transaction(
         account_new=False,
         new_memory_size=0x40,
     )
-    padding_gas = -(-writer_needed // 63) + RETENTION_MARGIN
-    padding = Op.JUMPDEST * padding_gas
+    padding_jumpdests = -(-writer_needed // 63) + RETENTION_MARGIN
+    padding = Op.JUMPDEST * padding_jumpdests
 
-    execution = call_code.gas_cost(fork) + writer_needed + padding_gas
+    execution = (
+        call_code.gas_cost(fork) + writer_needed + padding.gas_cost(fork)
+    )
     initcode = call_code + padding + Op.STOP
 
     overhead = fork.transaction_intrinsic_cost_calculator()(

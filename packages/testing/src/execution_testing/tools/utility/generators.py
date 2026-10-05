@@ -23,6 +23,8 @@ from execution_testing.specs.blockchain import Block
 from execution_testing.test_types import Alloc, Transaction
 from execution_testing.vm import Bytecode, Op
 
+from ..tools_code.generators import exact_gas_padding
+
 
 class DeploymentTestType(StrEnum):
     """Represents the type of deployment test."""
@@ -411,23 +413,18 @@ def generate_system_contract_error_test() -> Callable[
                     Op.SSTORE(i, 1)
                     for i in range(effective_max_gas // gas_used_per_storage)
                 )
-                # If the gas limit is not divisible by the gas used per
-                # storage, we need to add some NO-OP (JUMPDEST) to the code
-                # that each consume 1 gas.
-                assert gas_costs.OPCODE_JUMPDEST == 1, (
-                    "JUMPDEST gas cost should be 1, but got "
-                    f"{gas_costs.OPCODE_JUMPDEST}. Generator "
-                    "`generate_system_contract_error_test` needs updating."
-                )
-                modified_system_contract_code += sum(
-                    Op.JUMPDEST
-                    for _ in range(effective_max_gas % gas_used_per_storage)
-                )
+                residual_gas = effective_max_gas % gas_used_per_storage
+                padding = exact_gas_padding(residual_gas, fork)
+                if padding is None:
+                    raise ValueError(
+                        f"{fork.name()} cannot pad the {residual_gas} gas "
+                        "system call remainder exactly; "
+                        "`generate_system_contract_error_test` needs another "
+                        "way to reach the gas limit"
+                    )
+                modified_system_contract_code += padding
 
                 if test_type == SystemContractTestType.OUT_OF_GAS_ERROR:
-                    # If the test type is OUT_OF_GAS_ERROR, we need to add a
-                    # JUMPDEST to the code to ensure that we go over the limit
-                    # by one gas.
                     modified_system_contract_code += Op.JUMPDEST
                 modified_system_contract_code += Op.STOP
             elif test_type == SystemContractTestType.REVERT_ERROR:

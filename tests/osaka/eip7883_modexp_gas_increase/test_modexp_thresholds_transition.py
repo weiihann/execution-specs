@@ -29,7 +29,7 @@ pytestmark = pytest.mark.valid_at_transition_to("Osaka")
 @pytest.mark.parametrize(
     "modexp_input,modexp_expected,gas_old,gas_new",
     [
-        pytest.param(Spec.modexp_input, Spec.modexp_expected, 200, 1200),
+        pytest.param(Spec.modexp_input, Spec.modexp_expected, 200, 10320),
     ],
     ids=[""],
 )

@@ -62,7 +62,11 @@ class Blake2bInput(TestParameterGroup):
 
     def estimate_gas(self, fork: Fork) -> int:
         """Estimate the gas used by the precompile call."""
-        return self.rounds * fork.gas_costs().PRECOMPILE_BLAKE2F_PER_ROUND
+        gas_costs = fork.gas_costs()
+        return (
+            gas_costs.PRECOMPILE_BLAKE2F_BASE
+            + self.rounds * gas_costs.PRECOMPILE_BLAKE2F_PER_ROUND
+        )
 
 
 class ExpectedOutput(TestParameterGroup):
