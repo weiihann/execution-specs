@@ -117,7 +117,9 @@ class Spec7883(Spec):
 
     LARGE_BASE_MODULUS_MULTIPLIER = 2
     EXPONENT_BYTE_MULTIPLIER = 16
-    GAS_DIVISOR = 1  # Overrides the original Spec class GAS_DIVISOR
+    # NewL1 compute repricing: ceil(complexity * iterations * 29 / 5)
+    GAS_NUMERATOR = 29
+    GAS_DIVISOR = 5  # Overrides the original Spec class GAS_DIVISOR
 
     @classmethod
     def calculate_multiplication_complexity(
@@ -133,3 +135,24 @@ class Spec7883(Spec):
         if max_length > cls.MAX_LENGTH_THRESHOLD:
             complexity = cls.LARGE_BASE_MODULUS_MULTIPLIER * words**2
         return complexity
+
+    @classmethod
+    def calculate_gas_cost(cls, modexp_input: ModExpInput) -> int:
+        """
+        Calculate the repriced Osaka ModExp gas cost: the EIP-7883 product
+        scaled by GAS_NUMERATOR / GAS_DIVISOR, rounded up, with MIN_GAS floor.
+        """
+        base_length, _, modulus_length = modexp_input.get_declared_lengths()
+        multiplication_complexity = cls.calculate_multiplication_complexity(
+            base_length, modulus_length
+        )
+        iteration_count = cls.calculate_iteration_count(modexp_input)
+        return max(
+            cls.MIN_GAS,
+            ceiling_division(
+                multiplication_complexity
+                * iteration_count
+                * cls.GAS_NUMERATOR,
+                cls.GAS_DIVISOR,
+            ),
+        )

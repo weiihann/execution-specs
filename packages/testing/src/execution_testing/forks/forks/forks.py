@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, Dict, List, Mapping, Sized, Type
 
 if TYPE_CHECKING:
@@ -1559,7 +1560,51 @@ class Osaka(
 ):
     """Osaka fork."""
 
-    pass
+    @classmethod
+    def gas_costs(cls) -> GasCosts:
+        """Apply the NewL1 compute repricing to Osaka gas costs."""
+        return replace(
+            super(Osaka, cls).gas_costs(),
+            OPCODE_DIV=14,
+            OPCODE_SDIV=18,
+            OPCODE_MOD=18,
+            OPCODE_SMOD=19,
+            OPCODE_ADDMOD=17,
+            OPCODE_MULMOD=35,
+            OPCODE_SHR=7,
+            OPCODE_SAR=8,
+            OPCODE_KECCAK256_BASE=140,
+            OPCODE_KECCAK256_PER_WORD=27,
+            PRECOMPILE_ECRECOVER=13_000,
+            PRECOMPILE_ECADD=2_200,
+            PRECOMPILE_ECMUL=34_000,
+            PRECOMPILE_ECPAIRING_BASE=190_000,
+            PRECOMPILE_ECPAIRING_PER_POINT=140_000,
+            PRECOMPILE_BLAKE2F_BASE=0,
+            PRECOMPILE_BLAKE2F_PER_ROUND=6,
+            PRECOMPILE_POINT_EVALUATION=410_000,
+            PRECOMPILE_BLS_G1ADD=1_200,
+            PRECOMPILE_BLS_G1MUL=42_000,
+            PRECOMPILE_BLS_G1MAP=15_000,
+            PRECOMPILE_BLS_G2ADD=1_900,
+            PRECOMPILE_BLS_G2MUL=75_000,
+            PRECOMPILE_BLS_G2MAP=49_000,
+            PRECOMPILE_BLS_PAIRING_BASE=140_000,
+            PRECOMPILE_BLS_PAIRING_PER_PAIR=120_000,
+            PRECOMPILE_P256VERIFY=16_000,
+        )
+
+    @classmethod
+    def opcode_gas_map(
+        cls,
+    ) -> Dict[OpcodeBase, int | Callable[[OpcodeBase], int]]:
+        """Charge SHR and SAR from the repriced Osaka gas costs."""
+        gas_costs = cls.gas_costs()
+        return {
+            **super(Osaka, cls).opcode_gas_map(),
+            Opcodes.SHR: gas_costs.OPCODE_SHR,
+            Opcodes.SAR: gas_costs.OPCODE_SAR,
+        }
 
 
 class BPO1(
