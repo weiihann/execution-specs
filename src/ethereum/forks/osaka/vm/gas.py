@@ -70,26 +70,31 @@ class GasCosts:
     REFUND_AUTH_PER_EXISTING_ACCOUNT: Final[int] = 12500
 
     # Precompiles
-    PRECOMPILE_ECRECOVER: Final[Uint] = Uint(3000)
-    PRECOMPILE_P256VERIFY: Final[Uint] = Uint(6900)
+    PRECOMPILE_ECRECOVER: Final[Uint] = Uint(13000)
+    PRECOMPILE_P256VERIFY: Final[Uint] = Uint(16000)
     PRECOMPILE_SHA256_BASE: Final[Uint] = Uint(60)
     PRECOMPILE_SHA256_PER_WORD: Final[Uint] = Uint(12)
     PRECOMPILE_RIPEMD160_BASE: Final[Uint] = Uint(600)
     PRECOMPILE_RIPEMD160_PER_WORD: Final[Uint] = Uint(120)
     PRECOMPILE_IDENTITY_BASE: Final[Uint] = Uint(15)
     PRECOMPILE_IDENTITY_PER_WORD: Final[Uint] = Uint(3)
-    PRECOMPILE_BLAKE2F_PER_ROUND: Final[Uint] = Uint(1)
-    PRECOMPILE_POINT_EVALUATION: Final[Uint] = Uint(50000)
-    PRECOMPILE_BLS_G1ADD: Final[Uint] = Uint(375)
-    PRECOMPILE_BLS_G1MUL: Final[Uint] = Uint(12000)
-    PRECOMPILE_BLS_G1MAP: Final[Uint] = Uint(5500)
-    PRECOMPILE_BLS_G2ADD: Final[Uint] = Uint(600)
-    PRECOMPILE_BLS_G2MUL: Final[Uint] = Uint(22500)
-    PRECOMPILE_BLS_G2MAP: Final[Uint] = Uint(23800)
-    PRECOMPILE_ECADD: Final[Uint] = Uint(150)
-    PRECOMPILE_ECMUL: Final[Uint] = Uint(6000)
-    PRECOMPILE_ECPAIRING_BASE: Final[Uint] = Uint(45000)
-    PRECOMPILE_ECPAIRING_PER_POINT: Final[Uint] = Uint(34000)
+    PRECOMPILE_BLAKE2F_PER_ROUND: Final[Uint] = Uint(6)
+    PRECOMPILE_POINT_EVALUATION: Final[Uint] = Uint(410000)
+    PRECOMPILE_BLS_G1ADD: Final[Uint] = Uint(1200)
+    PRECOMPILE_BLS_G1MUL: Final[Uint] = Uint(42000)
+    PRECOMPILE_BLS_G1MAP: Final[Uint] = Uint(15000)
+    PRECOMPILE_BLS_G2ADD: Final[Uint] = Uint(1900)
+    PRECOMPILE_BLS_G2MUL: Final[Uint] = Uint(75000)
+    PRECOMPILE_BLS_G2MAP: Final[Uint] = Uint(49000)
+    PRECOMPILE_BLS_PAIRING_BASE: Final[Uint] = Uint(140000)
+    PRECOMPILE_BLS_PAIRING_PER_PAIR: Final[Uint] = Uint(120000)
+    PRECOMPILE_ECADD: Final[Uint] = Uint(2200)
+    PRECOMPILE_ECMUL: Final[Uint] = Uint(34000)
+    PRECOMPILE_ECPAIRING_BASE: Final[Uint] = Uint(190000)
+    PRECOMPILE_ECPAIRING_PER_POINT: Final[Uint] = Uint(140000)
+    PRECOMPILE_MODEXP_MIN: Final[Uint] = Uint(500)
+    PRECOMPILE_MODEXP_NUMERATOR: Final[Uint] = Uint(29)
+    PRECOMPILE_MODEXP_DENOMINATOR: Final[Uint] = Uint(5)
 
     # Blobs
     PER_BLOB: Final[U64] = U64(2**17)
@@ -117,12 +122,12 @@ class GasCosts:
     OPCODE_ADD: Final[Uint] = VERY_LOW
     OPCODE_SUB: Final[Uint] = VERY_LOW
     OPCODE_MUL: Final[Uint] = LOW
-    OPCODE_DIV: Final[Uint] = LOW
-    OPCODE_SDIV: Final[Uint] = LOW
-    OPCODE_MOD: Final[Uint] = LOW
-    OPCODE_SMOD: Final[Uint] = LOW
-    OPCODE_ADDMOD: Final[Uint] = MID
-    OPCODE_MULMOD: Final[Uint] = MID
+    OPCODE_DIV: Final[Uint] = Uint(14)
+    OPCODE_SDIV: Final[Uint] = Uint(18)
+    OPCODE_MOD: Final[Uint] = Uint(18)
+    OPCODE_SMOD: Final[Uint] = Uint(19)
+    OPCODE_ADDMOD: Final[Uint] = Uint(17)
+    OPCODE_MULMOD: Final[Uint] = Uint(35)
     OPCODE_SIGNEXTEND: Final[Uint] = LOW
     OPCODE_LT: Final[Uint] = VERY_LOW
     OPCODE_GT: Final[Uint] = VERY_LOW
@@ -136,8 +141,8 @@ class GasCosts:
     OPCODE_NOT: Final[Uint] = VERY_LOW
     OPCODE_BYTE: Final[Uint] = VERY_LOW
     OPCODE_SHL: Final[Uint] = VERY_LOW
-    OPCODE_SHR: Final[Uint] = VERY_LOW
-    OPCODE_SAR: Final[Uint] = VERY_LOW
+    OPCODE_SHR: Final[Uint] = Uint(7)
+    OPCODE_SAR: Final[Uint] = Uint(8)
     OPCODE_CLZ: Final[Uint] = LOW
     OPCODE_JUMP: Final[Uint] = MID
     OPCODE_JUMPI: Final[Uint] = HIGH
@@ -186,8 +191,8 @@ class GasCosts:
     OPCODE_CREATE_BASE: Final[Uint] = Uint(32000)
     OPCODE_EXP_BASE: Final[Uint] = Uint(10)
     OPCODE_EXP_PER_BYTE: Final[Uint] = Uint(50)
-    OPCODE_KECCAK256_BASE: Final[Uint] = Uint(30)
-    OPCODE_KECCAK256_PER_WORD: Final[Uint] = Uint(6)
+    OPCODE_KECCAK256_BASE: Final[Uint] = Uint(140)
+    OPCODE_KECCAK256_PER_WORD: Final[Uint] = Uint(27)
     OPCODE_LOG_BASE: Final[Uint] = Uint(375)
     OPCODE_LOG_DATA_PER_BYTE: Final[Uint] = Uint(8)
     OPCODE_LOG_TOPIC: Final[Uint] = Uint(375)

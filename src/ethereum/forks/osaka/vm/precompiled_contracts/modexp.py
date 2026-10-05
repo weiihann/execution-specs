@@ -16,7 +16,7 @@ from ethereum_types.numeric import U256, Uint
 
 from ...vm import Evm
 from ...vm.exceptions import ExceptionalHalt
-from ...vm.gas import charge_gas
+from ...vm.gas import GasCosts, charge_gas
 from ..memory import buffer_read
 
 
@@ -172,4 +172,9 @@ def gas_cost(
     multiplication_complexity = complexity(base_length, modulus_length)
     iteration_count = iterations(exponent_length, exponent_head)
     cost = multiplication_complexity * iteration_count
-    return max(Uint(500), cost)
+    scaled_cost = (
+        cost * GasCosts.PRECOMPILE_MODEXP_NUMERATOR
+        + GasCosts.PRECOMPILE_MODEXP_DENOMINATOR
+        - Uint(1)
+    ) // GasCosts.PRECOMPILE_MODEXP_DENOMINATOR
+    return max(GasCosts.PRECOMPILE_MODEXP_MIN, scaled_cost)

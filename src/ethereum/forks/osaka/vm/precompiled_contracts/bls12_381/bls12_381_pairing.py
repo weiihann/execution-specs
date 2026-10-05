@@ -16,7 +16,7 @@ from py_ecc.optimized_bls12_381 import FQ12, curve_order, is_inf, pairing
 from py_ecc.optimized_bls12_381 import multiply as bls12_multiply
 
 from ....vm import Evm
-from ....vm.gas import charge_gas
+from ....vm.gas import GasCosts, charge_gas
 from ...exceptions import InvalidParameter
 from . import bytes_to_g1, bytes_to_g2
 
@@ -42,7 +42,10 @@ def bls12_pairing(evm: Evm) -> None:
 
     # GAS
     k = len(data) // 384
-    gas_cost = Uint(32600 * k + 37700)
+    gas_cost = (
+        GasCosts.PRECOMPILE_BLS_PAIRING_PER_PAIR * Uint(k)
+        + GasCosts.PRECOMPILE_BLS_PAIRING_BASE
+    )
     charge_gas(evm, gas_cost)
 
     # OPERATION
